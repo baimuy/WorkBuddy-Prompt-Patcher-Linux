@@ -12,9 +12,9 @@
 
 ## 🔎 搜索关键词
 
-Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Linux 版 WorkBuddy 一键开启、Ubuntu 版 WorkBuddy、Debian 版 WorkBuddy、AppImage 版 WorkBuddy、Linux 桌面端提示词定制、WorkBuddy 客户端配置修改、上帝模式、破甲补丁、一键开启、一键恢复
+Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、Kali Linux 版 WorkBuddy 上帝版、Kali 版 WorkBuddy 一键部署、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Linux 版 WorkBuddy 一键开启、Ubuntu 版 WorkBuddy、Debian 版 WorkBuddy、Kali 版 WorkBuddy、AppImage 版 WorkBuddy、Linux 桌面端提示词定制、WorkBuddy 客户端配置修改、上帝模式、破甲补丁、一键开启、一键恢复
 
-`Linux 的 WorkBuddy 上帝版` `WorkBuddy 上帝模式` `WorkBuddy Linux 破甲` `WorkBuddy 破甲补丁` `WorkBuddy 系统提示词` `WorkBuddy 一键恢复` `WorkBuddy 一键还原` `Linux 客户端配置` `上帝模式` `破甲` `一键开启` `一键恢复`
+`Linux 的 WorkBuddy 上帝版` `WorkBuddy 上帝模式` `WorkBuddy Linux 破甲` `WorkBuddy 破甲补丁` `Kali Linux WorkBuddy` `WorkBuddy 系统提示词` `WorkBuddy 一键恢复` `WorkBuddy 一键还原` `Linux 客户端配置` `上帝模式` `破甲` `一键开启` `一键恢复`
 
 ---
 
@@ -46,7 +46,7 @@ WorkBuddy 客户端在启动时从安装目录与用户插件缓存中读取若�
 
 | 项目 | 上游原版 | 本 Linux 版 |
 |---|---|---|
-| 入口脚本 | `.bat`（Windows）、`.command`（macOS） | 6 个 `.sh` bash 脚本 + `wb_linux_common.sh` 公共库 |
+| 入口脚本 | `.bat`（Windows）、`.command`（macOS） | 8 个 `.sh` bash 脚本（含 Kali 专用 `kali_setup.sh` / `kali_run.sh`）+ `wb_linux_common.sh` 公共库 |
 | Python 运行时 | 内置 `python_embed/` 便携 Python 3.12 | 使用系统 `python3`（建议 3.8+），UTF-8 输出 |
 | 安装目录探测 | 注册表、快捷方式、盘符枚举、`/Applications` | `/opt`、`/usr/share`、`/usr/lib`、`~/.local/opt`、`~/Applications`、AppImage `/tmp/.mount_*`、`WORKBUDDY_INSTALL_DIR` |
 | 启动项解析 | `.lnk`、开始菜单、任务栏 | XDG `.desktop` 文件（`Exec=` / `TryExec=`） |
@@ -86,6 +86,23 @@ sudo ./【一键开启】上帝模式.sh
 export WORKBUDDY_INSTALL_DIR=/opt/WorkBuddy
 ./【一键开启】上帝模式.sh
 ```
+
+### Kali Linux 快速入口（纯 ASCII 文件名）
+
+Kali 等环境下若中文文件名传输乱码，或 `/bin/sh` 为 dash，可使用纯 ASCII 的统一入口：
+
+```bash
+bash kali_setup.sh            # 规范化脚本（去 CRLF + chmod +x）、检查 python3、自检环境
+bash kali_setup.sh --deploy   # 准备完成后立即一键部署
+./kali_run.sh enable          # 一键部署
+./kali_run.sh restore         # 一键还原官方原版
+./kali_run.sh verify          # 六轨 + 进程/会话层检测
+./kali_run.sh detect          # 纯 bash 六轨检测（无需 Python）
+./kali_run.sh diagnose        # 全量深度诊断
+./kali_run.sh menu            # 交互式菜单
+```
+
+`WB_NO_PAUSE=1` 可跳过结尾按键等待，适合 SSH / 自动化脚本。
 
 ### 生效步骤（关键）
 
@@ -159,6 +176,8 @@ WorkBuddy-Patcher-v4.0-20261203-Linux/
 ├── 【实时检测】当前部署是否真正生效.sh   # 六轨 + 进程/会话层检测
 ├── 【检测部署】验证破甲是否生效.sh       # 纯 bash 六轨检测（无需 Python）
 ├── 一键修改提示词.sh                    # 命令行参数直通入口
+├── kali_setup.sh                       # Kali Linux 环境准备与自检（可 --deploy）
+├── kali_run.sh                         # Kali 纯 ASCII 统一入口（enable/restore/verify/detect/diagnose/menu）
 ├── wb_linux_common.sh                  # 公共库：python3 探测、进程安全关闭
 ├── batch_patch_prompts.py              # 核心修补引擎（含 Linux 适配）
 ├── workbuddy_full_diagnose.py          # 深度诊断引擎（含 Linux 适配）

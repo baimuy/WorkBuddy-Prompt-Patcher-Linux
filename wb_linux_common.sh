@@ -1,12 +1,88 @@
 #!/usr/bin/env bash
 # ============================================================
-#  WorkBuddy Patcher v4.0 - Linux 公共函数库
-#  由同目录下所有 .sh 入口脚本 source 引入，勿单独执行。
+#  WorkBuddy Patcher v4.0 - Linux / Kali 公共函数库
+#  由同目录下所有 .sh / kali_run.sh 入口脚本 source 引入，勿单独执行。
+#
+#  Kali 适配要点：
+#   1. PATH / UTF-8 locale 归一化（精简容器、sudo、cron 下也能正常工作）
+#   2. sudo 运行时把 HOME 还原为真实用户主目录，避免去 /root/.workbuddy 空找
+#   3. 退出时把 root 代写的状态目录归属还给真实用户
+#   4. 进程识别覆盖 /opt、/usr、~/.local/opt、~/Applications、AppImage 挂载点
 # ============================================================
 
-WB_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# ---------- 基础环境归一化 ----------
+case ":$PATH:" in
+    *":/usr/local/sbin:"*|*":/usr/sbin:"*) ;;
+    *) export PATH="$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ;;
+esac
+
+if [ -z "${LC_ALL:-}" ]; then
+    _wb_charmap="$(locale charmap 2>/dev/null || true)"
+    case "$_wb_charmap" in
+        UTF-8|utf-8) ;;
+        *)
+            if command -v locale >/dev/null 2>&1 && locale -a 2>/dev/null | grep -qiE '^C\.utf-?8$'; then
+                export LC_ALL="C.UTF-8"
+                export LANG="C.UTF-8"
+            fi
+            ;;
+    esac
+    unset _wb_charmap
+fi
+
+# ---------- 本库所在目录（解析符号链接，任意 cwd / 软链调用均准确） ----------
+_wb_src="${BASH_SOURCE[0]:-$0}"
+if command -v readlink >/dev/null 2>&1; then
+    _wb_src="$(readlink -f "$_wb_src" 2>/dev/null || printf '%s' "$_wb_src")"
+fi
+WB_SCRIPT_DIR="$(cd "$(dirname "$_wb_src")" && pwd -P)"
+unset _wb_src
+
 export PYTHONIOENCODING="utf-8"
 export PYTHONUTF8="1"
+export PYTHONDONTWRITEBYTECODE="1"
+
+WB_IS_ROOT=0
+[ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && WB_IS_ROOT=1
+
+# ---------- sudo 场景：还原真实用户 HOME ----------
+# Kali 下部署到 /opt、/usr 需要 sudo；而 sudo 默认把 HOME 重置为 /root，
+# 引擎会去 /root/.workbuddy 找账号目录，导致 R4/R6 全部 0/0、校验永远失败。
+wb_fix_sudo_home() {
+    [ "$WB_IS_ROOT" -eq 1 ] || return 0
+    local real_user="${SUDO_USER:-}"
+    [ -n "$real_user" ] && [ "$real_user" != "root" ] || return 0
+    local real_home=""
+    if command -v getent >/dev/null 2>&1; then
+        real_home="$(getent passwd "$real_user" 2>/dev/null | cut -d: -f6)"
+    fi
+    if [ -z "$real_home" ] && [ -r /etc/passwd ]; then
+        real_home="$(awk -F: -v u="$real_user" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null)"
+    fi
+    [ -n "$real_home" ] && [ -d "$real_home" ] || return 0
+    if [ "${HOME:-}" != "$real_home" ]; then
+        echo "[INFO] 检测到 sudo 运行：HOME 由 ${HOME:-<空>} 还原为真实用户主目录 $real_home" >&2
+        export HOME="$real_home"
+        export USER="$real_user"
+        export LOGNAME="$real_user"
+    fi
+    return 0
+}
+wb_fix_sudo_home
+
+# 退出时把 root 在真实用户 HOME 下新建的状态/配置目录归还给该用户
+wb_fix_owner_on_exit() {
+    local rc=$?
+    if [ "$WB_IS_ROOT" -eq 1 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] \
+        && command -v chown >/dev/null 2>&1 && [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+        local d
+        for d in "$HOME/.local/state/workbuddy-patcher" "$HOME/.config/WorkBuddyPatcher"; do
+            [ -d "$d" ] && chown -R "$SUDO_USER" "$d" 2>/dev/null || true
+        done
+    fi
+    return "$rc"
+}
+trap wb_fix_owner_on_exit EXIT
 
 # ---------- Python 3.8+ 解释器探测 ----------
 wb_find_python() {
@@ -18,7 +94,6 @@ wb_find_python() {
         "$WB_SCRIPT_DIR/venv/bin/python3" \
         "$WB_SCRIPT_DIR/venv/bin/python" \
         "$HOME/.local/share/WorkBuddyPatcher/python-embed/bin/python3" \
-        "/opt/homebrew/bin/python3" \
         "/usr/local/bin/python3" \
         "/usr/bin/python3"
     do
@@ -44,7 +119,8 @@ wb_require_python() {
         return 0
     fi
     echo "[!] 错误: 未检测到可用的 Python 3.8+ 环境！" >&2
-    echo "    Ubuntu/Debian : sudo apt install python3" >&2
+    echo "    Kali / Debian : sudo apt update && sudo apt install -y python3" >&2
+    echo "    Ubuntu        : sudo apt install python3" >&2
     echo "    RHEL/CentOS   : sudo dnf install python3" >&2
     echo "    Arch          : sudo pacman -S python" >&2
     echo "    Alpine        : apk add python3" >&2
@@ -53,8 +129,9 @@ wb_require_python() {
     return 1
 }
 
-# ---------- 交互式暂停（非 TTY 环境自动跳过） ----------
+# ---------- 交互式暂停（非 TTY 或 WB_NO_PAUSE=1 时自动跳过） ----------
 wb_pause() {
+    [ "${WB_NO_PAUSE:-0}" = "1" ] && return 0
     if [ -t 0 ]; then
         read -r -n 1 -s -p "按任意键退出..." _ || true
         echo ""
@@ -85,9 +162,9 @@ wb_client_pids() {
             if (pid in skip) next
             line = tolower($0)
             # 排除本补丁工具自身与诊断/启动脚本
-            if (line ~ /workbuddy-patcher|batch_patch_prompts|workbuddy_full_diagnose|wb_linux_common|一键|【/) next
+            if (line ~ /workbuddy-patcher|batch_patch_prompts|workbuddy_full_diagnose|wb_linux_common|kali_setup|kali_run|一键|【/) next
             # 真实 WorkBuddy 客户端特征（单行正则以兼容 mawk/busybox awk）
-            hit = (line ~ /appimage|\.appdir|\.app\/contents|workbuddy-editor-sdk-supervisor|\/opt\/workbuddy|\/usr\/(local\/)?(share|lib)\/workbuddy|workbuddy\.exe|workbuddy-app|workbuddyai|workbuddy ai|\.workbuddy(-ai)?\/binaries\/node\/|@genie\/agent-harness|--agent-harness-private/)
+            hit = (line ~ /appimage|\.appdir|\.app\/contents|workbuddy-editor-sdk-supervisor|\/opt\/workbuddy|\/usr\/(local\/)?(share|lib)\/workbuddy|workbuddy\.exe|workbuddy-app|workbuddyai|workbuddy ai|\.workbuddy(-ai)?\/binaries\/node\/|@genie\/agent-harness|--agent-harness-private|\.local\/opt\/workbuddy|\/applications\/workbuddy|\.mount_[^ ]*workbu/)
             if (line ~ /workbuddy/ && hit) print pid
         }
     '
@@ -143,4 +220,20 @@ wb_has_readonly_flag() {
         esac
     done
     return 1
+}
+
+# ---------- 以 root 身份运行时，当前用户是否有权写目标目录 ----------
+# 仅用于自检脚本给出可执行提示，不改变主流程。
+wb_dir_writable() {
+    local d="${1:-}"
+    [ -n "$d" ] && [ -d "$d" ] || return 1
+    if [ -w "$d" ]; then
+        return 0
+    fi
+    # 普通用户对 /opt、/usr 下的目录可能 -w 为假；root 或 sudo 下再实测一次
+    if [ "$WB_IS_ROOT" -eq 1 ]; then
+        [ -w "$d" ]
+    else
+        return 1
+    fi
 }

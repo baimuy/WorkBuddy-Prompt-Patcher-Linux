@@ -29,6 +29,20 @@ from pathlib import Path
 
 IS_LINUX = sys.platform.startswith("linux")
 
+# Kali/Debian：`sudo python3 batch_patch_prompts.py` 会把 HOME 重置为 /root，
+# 引擎会去 /root/.workbuddy 找账号目录（R4/R6 永远 0/0）。这里在入口处还原为真实用户主目录。
+if IS_LINUX and hasattr(os, "geteuid") and os.geteuid() == 0:
+    _sudo_user = os.environ.get("SUDO_USER", "")
+    if _sudo_user and _sudo_user != "root":
+        try:
+            import pwd as _pwd
+            _real_home = _pwd.getpwnam(_sudo_user).pw_dir
+            if _real_home and os.path.isdir(_real_home) and os.environ.get("HOME") != _real_home:
+                os.environ["HOME"] = _real_home
+        except Exception:
+            pass
+
+
 # 防 Windows GBK / 终端多语言编码打印崩溃
 try:
     if hasattr(sys.stdout, 'reconfigure'):
@@ -940,9 +954,9 @@ def find_all_templates_dirs():
                             linux_checks.append(entry.path)
             except Exception:
                 pass
-        # AppImage 运行时挂载点 /tmp/.mount_WorkBudXXXX/
+        # AppImage 运行时挂载点 /tmp/.mount_WorkBuXXXXXX/（文件名被截断为前 6 个字符）
         try:
-            for mp in glob.glob("/tmp/.mount_[Ww]ork[Bb]ud*"):
+            for mp in glob.glob("/tmp/.mount_*[Ww]ork[Bb]u*"):
                 linux_checks.append(mp)
         except Exception:
             pass
@@ -3160,7 +3174,8 @@ def detect_running_clients():
                     or ("@genie/agent-harness" in cmd or "--agent-harness-private" in cmd)
                     or (IS_LINUX and (
                         re.search(r"/(?:opt|usr/(?:local/)?(?:share|lib))/workbuddy", cmd, re.IGNORECASE)
-                        or re.search(r"/\.mount_[Ww]ork[Bb]ud", cmd)
+                        or re.search(r"/(?:\.local/opt|Applications)/WorkBuddy", cmd, re.IGNORECASE)
+                        or re.search(r"/\.mount_[^/\s]*[Ww]ork[Bb]u", cmd)
                         or re.search(r"workbuddy-editor-sdk-supervisor", cmd, re.IGNORECASE)
                         or re.search(r"(?:^|/)WorkBuddy(?:AI| AI)?(?:-app)?(?:\s|$)", cmd)
                     ))
@@ -3537,7 +3552,19 @@ def get_latest_session_start(templates_dir=None):
                     st = f.stat()
                     if st.st_size <= 0:
                         continue
-                    born = getattr(st, "st_birthtime", None) or st.st_ctime
+                    born = getattr(st, "st_birthtime", None)  # macOS / BSD
+                    if born is None and IS_LINUX and shutil.which("stat"):
+                        # Linux 的 st_ctime 是 inode 变更时间（内容追加也会刷新），不能当创建时间；
+                        # 用 coreutils stat -c %W 取真实 birth time，取不到（0）再退回 ctime。
+                        try:
+                            w = int(subprocess.check_output(
+                                ["stat", "-c", "%W", str(f)], text=True, timeout=3).strip() or 0)
+                            if w > 0:
+                                born = float(w)
+                        except Exception:
+                            pass
+                    if born is None:
+                        born = st.st_ctime
                     t = _dt.datetime.fromtimestamp(born)
                 except Exception:
                     continue

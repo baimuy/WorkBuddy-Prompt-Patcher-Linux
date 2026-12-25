@@ -6,8 +6,12 @@
 #  退出码: 0 = 全部写入  1 = 有缺口
 #  说明: 纯 bash 实现，无需 Python（仅解析 JSON 时可选调用 python3）
 # ============================================================
+# Kali/Debian 的 /bin/sh 是 dash，不支持 source/pipefail；被 `sh xxx.sh` 调起时自动切回 bash
+if [ -z "${BASH_VERSION:-}" ]; then exec /bin/bash "$0" "$@"; fi
 set -uo pipefail
-source "$(dirname "$0")/wb_linux_common.sh" || exit 1
+_wb_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+source "$(dirname "$_wb_self")/wb_linux_common.sh" || exit 1
+unset _wb_self
 cd "$WB_SCRIPT_DIR" || exit 1
 
 F1="[DELIVERY CONTRACT - ENGINEERING SPEC]"
@@ -196,8 +200,8 @@ for pattern in \
     "$HOME/Applications"/*[Ww]ork[Bb]uddy* \
     "$HOME/opt"/*[Ww]ork[Bb]uddy* \
     "$HOME"/*[Ww]ork[Bb]uddy* \
-    /tmp/.mount_WorkBud* \
-    /tmp/.mount_workbud*
+    /tmp/.mount_*[Ww]ork[Bb]u* \
+    /tmp/.mount_[Ww]ork[Bb]uddy*
 do
     [ -e "$pattern" ] || continue
     add_inst "$pattern" >/dev/null
@@ -448,6 +452,7 @@ if [ "$PASS" = "0" ]; then
     echo "     - 客户端刚自动更新, 重跑 ./【一键开启】上帝模式.sh 即可补齐"
     echo "     - 客户端装在非标准位置, 可传参指定安装目录"
     echo "     - 安装在 /opt 或 /usr 时需使用 sudo 运行（权限不足）"
+    echo "     - Kali 下请用当前登录用户执行 sudo ./脚本；sudo -i 后 root 的 HOME 会找不到你的 ~/.workbuddy"
     echo
     wb_pause
     exit 1

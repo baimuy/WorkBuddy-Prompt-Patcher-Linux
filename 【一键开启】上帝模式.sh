@@ -6,8 +6,12 @@
 #    --xxx         : 透传命令行开关给 Python 引擎
 #    <templates目录>: 指定目标 templates 目录
 # ============================================================
+# Kali/Debian 的 /bin/sh 是 dash，不支持 source/pipefail；被 `sh xxx.sh` 调起时自动切回 bash
+if [ -z "${BASH_VERSION:-}" ]; then exec /bin/bash "$0" "$@"; fi
 set -uo pipefail
-source "$(dirname "$0")/wb_linux_common.sh" || exit 1
+_wb_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+source "$(dirname "$_wb_self")/wb_linux_common.sh" || exit 1
+unset _wb_self
 cd "$WB_SCRIPT_DIR" || exit 1
 
 echo "================================================================"
@@ -50,6 +54,8 @@ if [ "$PY_RC" -ne 0 ]; then
         echo "    含义: 有生效轨道未覆盖，请对照上方矩阵中标 [X] 的行。"
         echo "    R4 显示 0/0  -> 客户端从未启动登录过：先启动并登录一次，再重跑。"
         echo "    R6 显示 0/0  -> 没有账号目录：先登录客户端一次。"
+        echo "    sudo 后仍 0/0 -> 请用普通登录用户执行 sudo ./【一键开启】上帝模式.sh；"
+        echo "                     不要先 sudo -i / su - 切到 root 再跑（那样找不到你的 ~/.workbuddy）。"
         echo "    出现 版本偏差 -> 客户端已升级：退出客户端后重跑。"
         echo "    其他情况      -> 权限不足（/opt 或 /usr 安装需 sudo）/ 文件被占用 / 模板格式异常。"
     fi

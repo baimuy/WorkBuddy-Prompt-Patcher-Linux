@@ -36,7 +36,7 @@ WorkBuddy loads several `.tpl` templates from its install directory and plugin c
 
 | Area | Upstream | This Linux edition |
 |---|---|---|
-| Entry scripts | `.bat`, `.command` | 6 bash `.sh` scripts + `wb_linux_common.sh` |
+| Entry scripts | `.bat`, `.command` | 8 bash `.sh` scripts (incl. Kali `kali_setup.sh` / `kali_run.sh`) + `wb_linux_common.sh` |
 | Python runtime | bundled `python_embed/` | system `python3` (3.8+), UTF-8 output |
 | Install discovery | registry, shortcuts, `/Applications` | `/opt`, `/usr/share`, `/usr/lib`, `~/.local/opt`, `~/Applications`, AppImage mounts, `WORKBUDDY_INSTALL_DIR` |
 | Launcher parsing | `.lnk`, Start Menu | XDG `.desktop` files |
@@ -69,6 +69,23 @@ Optionally set the install path explicitly:
 export WORKBUDDY_INSTALL_DIR=/opt/WorkBuddy
 ./【一键开启】上帝模式.sh
 ```
+
+### Kali Linux / ASCII-only entry
+
+For environments where Chinese filenames are mangled or `/bin/sh` is dash:
+
+```bash
+bash kali_setup.sh            # normalize CRLF, chmod +x, check python3, self-test
+bash kali_setup.sh --deploy   # prepare then deploy immediately
+./kali_run.sh enable          # deploy
+./kali_run.sh restore         # restore official originals
+./kali_run.sh verify          # six-rail + process/session check
+./kali_run.sh detect          # pure bash six-rail check (no Python)
+./kali_run.sh diagnose        # full diagnostic report
+./kali_run.sh menu            # interactive menu
+```
+
+Set `WB_NO_PAUSE=1` to skip the trailing keypress prompt in SSH / automation.
 
 ### Activation (important)
 

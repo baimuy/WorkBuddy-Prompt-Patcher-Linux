@@ -4,8 +4,12 @@
 #  六轨文件层 + 进程加载层 + 会话时间戳层
 #  用法: ./【实时检测】当前部署是否真正生效.sh
 # ============================================================
+# Kali/Debian 的 /bin/sh 是 dash，不支持 source/pipefail；被 `sh xxx.sh` 调起时自动切回 bash
+if [ -z "${BASH_VERSION:-}" ]; then exec /bin/bash "$0" "$@"; fi
 set -uo pipefail
-source "$(dirname "$0")/wb_linux_common.sh" || exit 1
+_wb_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+source "$(dirname "$_wb_self")/wb_linux_common.sh" || exit 1
+unset _wb_self
 cd "$WB_SCRIPT_DIR" || exit 1
 
 echo "================================================================"

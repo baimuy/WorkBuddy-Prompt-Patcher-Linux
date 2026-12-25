@@ -24,6 +24,19 @@ import datetime
 import subprocess
 from pathlib import Path
 
+# Kali/Debian：sudo 会把 HOME 重置为 /root，诊断会去 /root/.workbuddy 空找；
+# 这里还原为发起 sudo 的真实用户主目录（sudo -i 切换的无法还原）。
+if sys.platform.startswith("linux") and hasattr(os, "geteuid") and os.geteuid() == 0:
+    _sudo_user = os.environ.get("SUDO_USER", "")
+    if _sudo_user and _sudo_user != "root":
+        try:
+            import pwd as _pwd
+            _real_home = _pwd.getpwnam(_sudo_user).pw_dir
+            if _real_home and os.path.isdir(_real_home) and os.environ.get("HOME") != _real_home:
+                os.environ["HOME"] = _real_home
+        except Exception:
+            pass
+
 # 兼容 Windows GBK 控制台与 UTF-8 终端，防编码崩溃
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -695,7 +708,7 @@ def discover_all_installations(procs, shortcuts, extra_args):
                             candidates.append(("Linux目录扫描", entry.path))
             except Exception:
                 pass
-        for mp in glob.glob("/tmp/.mount_[Ww]ork[Bb]ud*"):
+        for mp in glob.glob("/tmp/.mount_*[Ww]ork[Bb]u*"):
             candidates.append(("AppImage挂载", mp))
         for dfile in glob.glob("/usr/share/applications/*[Ww]ork[Bb]uddy*.desktop") + \
                      glob.glob("/usr/local/share/applications/*[Ww]ork[Bb]uddy*.desktop") + \

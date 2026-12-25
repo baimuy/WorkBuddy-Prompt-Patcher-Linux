@@ -4,8 +4,12 @@
 #  用法: ./【全面诊断】一键排查.sh [可选参数]
 #  报告输出: workbuddy_diagnose_report.txt (同目录)
 # ============================================================
+# Kali/Debian 的 /bin/sh 是 dash，不支持 source/pipefail；被 `sh xxx.sh` 调起时自动切回 bash
+if [ -z "${BASH_VERSION:-}" ]; then exec /bin/bash "$0" "$@"; fi
 set -uo pipefail
-source "$(dirname "$0")/wb_linux_common.sh" || exit 1
+_wb_self="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+source "$(dirname "$_wb_self")/wb_linux_common.sh" || exit 1
+unset _wb_self
 cd "$WB_SCRIPT_DIR" || exit 1
 
 echo "========================================================================="
