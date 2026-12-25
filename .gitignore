@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.pyc
+workbuddy_diagnose_report.txt
+patcher_config.json
+patcher_report*.json
+dist/
+*.zip
+.DS_Store
+*.bak
