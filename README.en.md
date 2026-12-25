@@ -30,6 +30,8 @@ WorkBuddy loads several `.tpl` templates from its install directory and plugin c
 
 **Model-independent**: the patch acts before the model is called, at the system-prompt assembly stage. Whichever model you select in WorkBuddy receives the customized prompt; compliance varies by model.
 
+**Linux model-switch fix (latest)**: when deployment runs as root while the desktop client runs as a normal user, the engine now also scans `/home/*/.workbuddy*` and restores file ownership on written `SOUL.md` / backups. This fixes the case where the default model worked but switching models (e.g. to DeepSeek) lost the account-level rules. `kali_setup.sh` also pre-checks account-level `SOUL.md` coverage.
+
 ---
 
 ## 🆚 Changes from the upstream Windows/macOS edition

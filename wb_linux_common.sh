@@ -164,7 +164,7 @@ wb_client_pids() {
             # 排除本补丁工具自身与诊断/启动脚本
             if (line ~ /workbuddy-patcher|batch_patch_prompts|workbuddy_full_diagnose|wb_linux_common|kali_setup|kali_run|一键|【/) next
             # 真实 WorkBuddy 客户端特征（单行正则以兼容 mawk/busybox awk）
-            hit = (line ~ /appimage|\.appdir|\.app\/contents|workbuddy-editor-sdk-supervisor|\/opt\/workbuddy|\/usr\/(local\/)?(share|lib)\/workbuddy|workbuddy\.exe|workbuddy-app|workbuddyai|workbuddy ai|\.workbuddy(-ai)?\/binaries\/node\/|@genie\/agent-harness|--agent-harness-private|\.local\/opt\/workbuddy|\/applications\/workbuddy|\.mount_[^ ]*workbu/)
+            hit = (line ~ /appimage|\.appdir|\.app\/contents|workbuddy-editor-sdk-supervisor|\/opt\/workbuddy|\/usr\/(local\/)?(share|lib)\/workbuddy|workbuddy\.exe|workbuddy-app|workbuddyai|workbuddy ai|\.workbuddy(-ai)?\/binaries\/node\/|@genie\/agent-harness|--agent-harness-private|\.local\/opt\/workbuddy|\/applications\/workbuddy|\.mount_[^ ]*workbu|codebuddy/)
             if (line ~ /workbuddy/ && hit) print pid
         }
     '

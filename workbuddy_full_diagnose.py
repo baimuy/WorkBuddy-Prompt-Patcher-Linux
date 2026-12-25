@@ -882,6 +882,18 @@ def _discover_all_user_wb_dirs():
                     (Path(xdg_base) / "WorkBuddy", "国内版用户目录 (XDG)"),
                     (Path(xdg_base) / "WorkBuddyAI", "国际版用户目录 (XDG)"),
                 ])
+        # 多用户对齐：root 终端运行时也要能发现 /home/<user>/.workbuddy*（桌面客户端所属用户）
+        try:
+            _euid = os.geteuid() if hasattr(os, "geteuid") else 1
+            for _u_sub in _safe_iterdir(Path("/home")):
+                if not _safe_is_dir(_u_sub):
+                    continue
+                for _folder, _tag in ((".workbuddy", "国内版"), (".workbuddy-ai", "国际版")):
+                    _cand = _u_sub / _folder
+                    if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
+                        cands.append((_cand, f"{_tag}用户目录 ({_u_sub.name}/{_folder})"))
+        except Exception:
+            pass
     if sys.platform == "win32":
         for drv_c in "CDEFGHIJKLMNOPQRSTUVWXYZ":
             u_root = Path(f"{drv_c}:\\") / "Users"

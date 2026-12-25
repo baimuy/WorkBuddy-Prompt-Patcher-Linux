@@ -27,6 +27,16 @@ if ! wb_has_readonly_flag "$@"; then
     wb_kill_client_procs || true
 fi
 
+# 参数语义与 Windows 版 .bat 对齐：
+#   --verify / --scan / --restore 走原样透传（不叠加 --auto）
+#   其余开关走 --auto 透传（--dry-run 预演不写盘、也不关客户端）
+_RAW_MODE=0
+for _arg in "$@"; do
+    case "$_arg" in
+        --verify|--scan|--restore) _RAW_MODE=1 ;;
+    esac
+done
+
 echo "[INFO] 正在为您全自动安全备份并部署 God Mode 破甲矩阵..."
 echo ""
 
@@ -35,7 +45,11 @@ case "${1:-}" in
         "$PY_CMD" "./batch_patch_prompts.py" --auto --require-closed
         ;;
     -*)
-        "$PY_CMD" "./batch_patch_prompts.py" --auto --require-closed "$@"
+        if [ "$_RAW_MODE" -eq 1 ]; then
+            "$PY_CMD" "./batch_patch_prompts.py" "$@"
+        else
+            "$PY_CMD" "./batch_patch_prompts.py" --auto "$@"
+        fi
         ;;
     *)
         "$PY_CMD" "./batch_patch_prompts.py" --auto --require-closed --templates-dir "$1"

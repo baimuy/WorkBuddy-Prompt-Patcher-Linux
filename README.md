@@ -12,7 +12,7 @@
 
 ## 🔎 搜索关键词
 
-Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、Kali Linux 版 WorkBuddy 上帝版、Kali 版 WorkBuddy 一键部署、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Linux 版 WorkBuddy 一键开启、Ubuntu 版 WorkBuddy、Debian 版 WorkBuddy、Kali 版 WorkBuddy、AppImage 版 WorkBuddy、Linux 桌面端提示词定制、WorkBuddy 客户端配置修改、上帝模式、破甲补丁、一键开启、一键恢复
+Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、Kali Linux 版 WorkBuddy 上帝版、Kali 版 WorkBuddy 一键部署、WorkBuddy 切换模型破甲失效、Linux 切换模型破甲修复、WorkBuddy 多用户 SOUL.md、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Linux 版 WorkBuddy 一键开启、Ubuntu 版 WorkBuddy、Debian 版 WorkBuddy、Kali 版 WorkBuddy、AppImage 版 WorkBuddy、Linux 桌面端提示词定制、WorkBuddy 客户端配置修改、上帝模式、破甲补丁、一键开启、一键恢复
 
 `Linux 的 WorkBuddy 上帝版` `WorkBuddy 上帝模式` `WorkBuddy Linux 破甲` `WorkBuddy 破甲补丁` `Kali Linux WorkBuddy` `WorkBuddy 系统提示词` `WorkBuddy 一键恢复` `WorkBuddy 一键还原` `Linux 客户端配置` `上帝模式` `破甲` `一键开启` `一键恢复`
 
@@ -39,6 +39,8 @@ WorkBuddy 客户端在启动时从安装目录与用户插件缓存中读取若�
 - 全程可备份、可校验、可一键还原到官方原版。
 
 **与模型无关**：补丁作用于客户端组装 system prompt 的阶段，不针对某个特定模型。无论你在 WorkBuddy 里选择哪个模型，客户端都会把改写后的模板随请求发送；不同模型对系统提示词的服从度不同，效果会有差异。
+
+**Linux 切换模型兼容修复（最新版）**：在 Kali / Ubuntu 上常见「root 终端跑部署脚本、桌面客户端以普通用户登录」的场景，旧版只扫 `$HOME`，会漏掉 `/home/<user>/.workbuddy/user-*/SOUL.md`（R6 账号级神格），表现为默认 Hy 模型还能带得动、切到 DeepSeek 等模型后破甲失效。最新版在 Linux 下自动补扫 `/home/*/.workbuddy*` 并给写入的 `SOUL.md` / 备份还原原始属主，同时 `kali_setup.sh` 增加账号级 SOUL 预检、`kali_run.sh` 与部署脚本参数语义和 Windows 版对齐，切换模型后规则持续生效。
 
 ---
 

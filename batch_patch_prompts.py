@@ -1202,6 +1202,21 @@ def get_workbuddy_user_dirs(allow_fallback=True):
                 if _safe_is_dir(u_sub):
                     candidates.append(u_sub / ".workbuddy")
                     candidates.append(u_sub / ".workbuddy-ai")
+    elif IS_LINUX:
+        # 多用户对齐：Windows 扫描 C~Z:\Users\*、macOS 扫描 /Users/*，Linux 同样扫描 /home/*。
+        # Kali 常见「root 终端跑脚本、桌面客户端以 kali 用户登录」：只认 $HOME 会漏掉
+        # /home/kali/.workbuddy/user-*/SOUL.md（R6 神格），表现为 hy 还能带得动、DeepSeek 退回原形。
+        try:
+            _euid = os.geteuid() if hasattr(os, "geteuid") else 1
+            for _u_sub in _safe_iterdir(Path("/home")):
+                if not _safe_is_dir(_u_sub):
+                    continue
+                for _folder in (".workbuddy", ".workbuddy-ai"):
+                    _cand = _u_sub / _folder
+                    if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
+                        candidates.append(_cand)
+        except Exception:
+            pass
     found = []
     seen = set()
     for d in candidates:
@@ -1275,6 +1290,23 @@ def _strip_marker_block(text, marker_begin, marker_end):
     return pattern.sub("", text).strip()
 
 
+def _restore_owner_for_other_home(file_path):
+    """Linux root 跨用户写入（如 root 给 /home/kali 打 SOUL）后，把文件属主还给该家目录主人。"""
+    if not IS_LINUX or not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    try:
+        import pwd as _pwd  # noqa: F401  (保留用于异常信息可读性)
+        p = Path(str(file_path))
+        home_base = Path("/home")
+        for parent in p.parents:
+            if parent.parent == home_base:
+                st = parent.stat()
+                os.chown(str(p), st.st_uid, st.st_gid)
+                break
+    except Exception:
+        pass
+
+
 def inject_incremental(file_path, bak_path, marker_begin, marker_end, new_content):
     """增量注入神格矩阵，100%保留用户原有所有个性化设置与习惯 (前置置顶防客户端 10000 字符硬截断)"""
     # 预演模式：只回显不落盘（原实现直接 write_text，预演也会真的改文件）
@@ -1318,6 +1350,9 @@ def inject_incremental(file_path, bak_path, marker_begin, marker_end, new_conten
         merged = f"{marker_begin}\n{new_content.strip()}\n{marker_end}\n"
 
     file_path.write_text(merged, encoding="utf-8")
+    _restore_owner_for_other_home(file_path)
+    if bak_path.exists():
+        _restore_owner_for_other_home(bak_path)
 
 
 def sync_soul_files(non_interactive=False, wb_dirs=None):

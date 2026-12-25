@@ -121,6 +121,36 @@ for _sh in wb_linux_common.sh kali_run.sh; do
 done
 echo ""
 
+# ---------- 账号级神格 SOUL.md 预检（DeepSeek 是否服从的关键层） ----------
+echo "[预检] 账号级神格 SOUL.md / IDENTITY.md ..."
+_soul_total=0
+_soul_patched=0
+_seen_ud=" "
+for _ud in "$HOME/.workbuddy" "$HOME/.workbuddy-ai" /home/*/.workbuddy /home/*/.workbuddy-ai /root/.workbuddy /root/.workbuddy-ai; do
+    [ -d "$_ud" ] || continue
+    case "$_seen_ud" in *" $_ud "*) continue ;; esac
+    _seen_ud="$_seen_ud$_ud "
+    for _acc in "$_ud"/user-*; do
+        [ -d "$_acc" ] || continue
+        [ -f "$_acc/SOUL.md" ] || continue
+        _soul_total=$((_soul_total + 1))
+        if grep -q "God Mode Matrix" "$_acc/SOUL.md" 2>/dev/null; then
+            _soul_patched=$((_soul_patched + 1))
+            echo "    [已打标] $_acc/SOUL.md"
+        else
+            echo "    [未打标] $_acc/SOUL.md"
+        fi
+    done
+done
+if [ "$_soul_total" -eq 0 ]; then
+    echo "    [--] 未找到账号目录 (user-*)：客户端可能从未登录过。请先启动并登录一次，再部署。"
+elif [ "$_soul_patched" -eq "$_soul_total" ]; then
+    echo "    [OK] $_soul_patched/$_soul_total 个账号的 SOUL.md 已含神格标记"
+else
+    echo "    [INFO] $_soul_patched/$_soul_total 个账号已含神格标记；部署会补齐其余账号（含 /home/* 下）"
+fi
+echo ""
+
 # ---------- 运行状态提示 ----------
 _running_pids="$(wb_client_pids | tr '\n' ' ' | sed 's/ *$//')"
 if [ -n "$_running_pids" ]; then
@@ -130,9 +160,8 @@ else
     echo "[INFO] 当前未检测到运行中的 WorkBuddy 客户端。"
 fi
 if [ "$WB_IS_ROOT" -eq 1 ] && [ -z "${SUDO_USER:-}" ] && [ "${HOME:-}" = "/root" ]; then
-    echo "[提示] 你当前是直接以 root 身份运行。若客户端是用普通用户(如 kali)登录的，"
-    echo "       请退出 root 会话，在原用户下执行: sudo ./kali_run.sh enable"
-    echo "       否则 ~/.workbuddy 会指向 /root，校验时 R4/R6 会显示 0/0。"
+    echo "[提示] 当前是 root 直接运行：引擎会自动补扫 /home/*/.workbuddy* 并覆盖多用户 SOUL，"
+    echo "       但为减少属主/权限问题，仍建议在原登录用户下执行: sudo ./kali_run.sh enable"
 fi
 echo ""
 
