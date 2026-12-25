@@ -44,6 +44,14 @@ else
     exit 1
 fi
 
+# 2b. 设置 GitHub topics，便于按 Linux / WorkBuddy / 上帝模式等关键词搜索到
+TOPICS_PAYLOAD='{"names":["linux","workbuddy","workbuddy-god-mode","workbuddy-prompt-patcher","prompt-patcher","god-mode","system-prompt","bash","ubuntu","debian","appimage","soul-md"]}'
+TOPICS_CODE="$(curl -sS -o /dev/null -w '%{http_code}' \
+    -X PUT -H "$AUTH_HEADER" -H 'Accept: application/vnd.github+json' \
+    -H 'Content-Type: application/json' -d "$TOPICS_PAYLOAD" \
+    "${API}/repos/${GH_USER}/${REPO_NAME}/topics")"
+echo "GitHub topics 设置: HTTP ${TOPICS_CODE}"
+
 # 3. 初始化本地 git 仓库并提交（不写入 token 到 .git/config）
 cd "$(dirname "$0")"
 if [ ! -d .git ]; then

@@ -1,8 +1,16 @@
-# ⚡ WorkBuddy Prompt Patcher — Linux Edition
+# ⚡ WorkBuddy Prompt Patcher — Linux Edition（Linux 版 WorkBuddy 上帝模式 / 破甲补丁）
 
 > Linux 平台移植版：通过改写 WorkBuddy 客户端本地的系统提示词模板（`*.tpl`）与账号级 `SOUL.md`，自定义本机客户端的系统提示词，去除说教式开场、代码长度截断与多轮中途退化，并支持一键无损还原官方原版。
 >
 > **本工具只修改本机客户端的本地文本模板**：不修改客户端二进制、不修改模型权重、不绕过任何账号鉴权或服务端安全机制。
+
+---
+
+## 🔎 搜索关键词
+
+Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、WorkBuddy Prompt Patcher Linux、WorkBuddy God Mode Linux、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy SOUL.md、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Ubuntu WorkBuddy、Debian WorkBuddy、Arch Linux WorkBuddy、AppImage WorkBuddy、bash 脚本、system prompt、God Mode、Prompt Patcher、Linux 客户端配置
+
+`linux` `workbuddy` `workbuddy-god-mode` `workbuddy-prompt-patcher` `prompt-patcher` `god-mode` `system-prompt` `bash` `ubuntu` `debian` `appimage` `soul-md` `一键开启` `一键恢复` `上帝模式` `破甲`
 
 ---
 
