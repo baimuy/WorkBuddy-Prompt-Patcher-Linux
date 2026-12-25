@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 将当前 Linux 版补丁包推送到自己的 GitHub 仓库
 # 用法：
-#   export GITHUB_TOKEN="ghp_xxx..."      # Personal Access Token（不要写进脚本）
+#   export GITHUB_TOKEN="<你的 Personal Access Token>"   # 不要写进脚本
 #   ./push_to_github.sh                    # 默认仓库名 WorkBuddy-Prompt-Patcher-Linux
 #   REPO_NAME=my-repo ./push_to_github.sh  # 自定义仓库名
 set -euo pipefail
@@ -11,7 +11,7 @@ REPO_DESC="${REPO_DESC:-Linux port of WorkBuddy-Prompt-Patcher (local system pro
 
 if [ -z "${GITHUB_TOKEN:-}" ]; then
     echo "缺少 GITHUB_TOKEN。请先生成 Personal Access Token 并导出："
-    echo "  export GITHUB_TOKEN=\"ghp_...\""
+    echo "  export GITHUB_TOKEN=\"<你的 Personal Access Token>\""
     echo "  GitHub -> Settings -> Developer settings -> Personal access tokens -> Tokens (classic)"
     echo "  勾选 repo 权限（或细粒度 token 勾选 Contents: Read/Write + Metadata: Read）"
     exit 1
