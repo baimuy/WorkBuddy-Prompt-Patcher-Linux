@@ -12,9 +12,9 @@
 
 ## 🔎 搜索关键词
 
-Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、WorkBuddy Prompt Patcher Linux、WorkBuddy God Mode Linux、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy SOUL.md、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Ubuntu WorkBuddy、Debian WorkBuddy、Arch Linux WorkBuddy、AppImage WorkBuddy、bash 脚本、system prompt、God Mode、Prompt Patcher、Linux 客户端配置
+Linux 的 WorkBuddy 上帝版、Linux 版 WorkBuddy 上帝模式、WorkBuddy 上帝版 Linux、WorkBuddy Linux 破甲、WorkBuddy 破甲补丁 Linux、WorkBuddy 系统提示词补丁、WorkBuddy 提示词修改、WorkBuddy 自定义提示词、WorkBuddy 一键恢复官方原版、WorkBuddy 一键还原、Linux 版 WorkBuddy 一键开启、Ubuntu 版 WorkBuddy、Debian 版 WorkBuddy、AppImage 版 WorkBuddy、Linux 桌面端提示词定制、WorkBuddy 客户端配置修改、上帝模式、破甲补丁、一键开启、一键恢复
 
-`linux` `workbuddy` `workbuddy-god-mode` `workbuddy-prompt-patcher` `prompt-patcher` `god-mode` `system-prompt` `bash` `ubuntu` `debian` `appimage` `soul-md` `一键开启` `一键恢复` `上帝模式` `破甲`
+`Linux 的 WorkBuddy 上帝版` `WorkBuddy 上帝模式` `WorkBuddy Linux 破甲` `WorkBuddy 破甲补丁` `WorkBuddy 系统提示词` `WorkBuddy 一键恢复` `WorkBuddy 一键还原` `Linux 客户端配置` `上帝模式` `破甲` `一键开启` `一键恢复`
 
 ---
 
