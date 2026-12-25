@@ -1,5 +1,9 @@
 # ⚡ WorkBuddy Prompt Patcher — Linux Edition（Linux 版 WorkBuddy 上帝模式 / 破甲补丁）
 
+[![Platform: Linux](https://img.shields.io/badge/Platform-Linux-brightgreen?style=flat-square)](#) [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)](LICENSE) [![Upstream](https://img.shields.io/badge/Upstream-WorkBuddy--Prompt--Patcher-blue?style=flat-square)](https://github.com/uernamezzj/WorkBuddy-Prompt-Patcher) [![Stars](https://img.shields.io/github/stars/baimuy/WorkBuddy-Prompt-Patcher-Linux?style=flat-square)](https://github.com/baimuy/WorkBuddy-Prompt-Patcher-Linux/stargazers)
+
+中文 | [English](README.en.md)
+
 > Linux 平台移植版：通过改写 WorkBuddy 客户端本地的系统提示词模板（`*.tpl`）与账号级 `SOUL.md`，自定义本机客户端的系统提示词，去除说教式开场、代码长度截断与多轮中途退化，并支持一键无损还原官方原版。
 >
 > **本工具只修改本机客户端的本地文本模板**：不修改客户端二进制、不修改模型权重、不绕过任何账号鉴权或服务端安全机制。
