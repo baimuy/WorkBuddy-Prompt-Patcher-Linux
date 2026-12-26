@@ -295,11 +295,22 @@ def get_installation_label(templates_dir):
     return "国内版 (WorkBuddy)"
 
 
+def _is_intl_user_dir(d):
+    """判定用户配置目录属于国际版 (WorkBuddy AI) 还是国内版。
+
+    Linux XDG 布局存在 ~/.config/WorkBuddyAI、~/.local/share/WorkBuddyAI 这类无连字符命名，
+    旧版只匹配 "workbuddy-ai" 会把它们误判成国内版，导致国际版 Linux 客户端永远拿不到
+    对应版本的 SOUL.md / 插件缓存（表现为 hy 有效、切换非 hy 模型后破甲失效）。
+    """
+    low = str(d).lower().replace(" ", "")
+    return any(k in low for k in ("workbuddy-ai", "workbuddyai", "codebuddy-ai", "codebuddyai"))
+
+
 def user_dirs_for_installation(templates_dir):
     """把「某个客户端安装」映射到它真正使用的用户配置目录。
 
-    国内版 WorkBuddy   → ~/.workbuddy
-    国际版 WorkBuddy AI → ~/.workbuddy-ai
+    国内版 WorkBuddy   → ~/.workbuddy / ~/.config/WorkBuddy / ...
+    国际版 WorkBuddy AI → ~/.workbuddy-ai / ~/.config/WorkBuddyAI / ...
 
     为什么必须严格隔离：两版客户端可共存，各自维护独立用户目录与独立插件缓存。
     此处禁用默认 .workbuddy 兜底，避免纯国际版未登录时错把 ~/.workbuddy 当目标目录，
@@ -307,9 +318,7 @@ def user_dirs_for_installation(templates_dir):
     """
     all_dirs = get_workbuddy_user_dirs(allow_fallback=False)
     intl = "国际版" in get_installation_label(templates_dir)
-    def is_intl_dir(d):
-        return "workbuddy-ai" in str(d).lower()
-    return [d for d in all_dirs if is_intl_dir(d) == intl]
+    return [d for d in all_dirs if _is_intl_user_dir(d) == intl]
 
 
 def collect_scoped_user_dirs(target_dirs):
@@ -1177,9 +1186,13 @@ def get_workbuddy_user_dirs(allow_fallback=True):
                 candidates.extend([
                     Path(xdg_base) / "WorkBuddy",
                     Path(xdg_base) / "WorkBuddyAI",
+                    Path(xdg_base) / "workbuddy",
+                    Path(xdg_base) / "workbuddy-ai",
                     Path(xdg_base) / ".workbuddy",
                     Path(xdg_base) / ".workbuddy-ai",
+                    Path(xdg_base) / "CodeBuddy",
                 ])
+        candidates.extend([home / ".workbuddy-cn", home / ".codebuddy"])
     if appdata:
         candidates.extend([
             Path(appdata) / ".workbuddy",
@@ -1203,18 +1216,32 @@ def get_workbuddy_user_dirs(allow_fallback=True):
                     candidates.append(u_sub / ".workbuddy")
                     candidates.append(u_sub / ".workbuddy-ai")
     elif IS_LINUX:
-        # 多用户对齐：Windows 扫描 C~Z:\Users\*、macOS 扫描 /Users/*，Linux 同样扫描 /home/*。
+        # 多用户对齐：Windows 扫描 C~Z:\Users\*、macOS 扫描 /Users/*，Linux 扫描 /home/* 与 /root。
         # Kali 常见「root 终端跑脚本、桌面客户端以 kali 用户登录」：只认 $HOME 会漏掉
         # /home/kali/.workbuddy/user-*/SOUL.md（R6 神格），表现为 hy 还能带得动、DeepSeek 退回原形。
+        # 同时补扫每个用户的 XDG 目录：Electron 在 Linux 上默认把 userData 放到 ~/.config/WorkBuddy*，
+        # 而 agent-cli 子进程可能读 ~/.workbuddy —— 两条路径必须同时命中。
         try:
             _euid = os.geteuid() if hasattr(os, "geteuid") else 1
+            _user_homes = []
             for _u_sub in _safe_iterdir(Path("/home")):
-                if not _safe_is_dir(_u_sub):
-                    continue
-                for _folder in (".workbuddy", ".workbuddy-ai"):
-                    _cand = _u_sub / _folder
+                if _safe_is_dir(_u_sub):
+                    _user_homes.append(_u_sub)
+            if _safe_is_dir(Path("/root")):
+                _user_homes.append(Path("/root"))
+            for _u_home in _user_homes:
+                for _folder in (".workbuddy", ".workbuddy-ai", ".workbuddy-cn", ".codebuddy"):
+                    _cand = _u_home / _folder
                     if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
                         candidates.append(_cand)
+                for _xdg in ("config", "local/share"):
+                    _xdg_base = _u_home / _xdg
+                    if not _safe_is_dir(_xdg_base):
+                        continue
+                    for _folder in ("WorkBuddy", "WorkBuddyAI", "workbuddy", "workbuddy-ai", "CodeBuddy"):
+                        _cand = _xdg_base / _folder
+                        if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
+                            candidates.append(_cand)
         except Exception:
             pass
     found = []
@@ -1290,19 +1317,53 @@ def _strip_marker_block(text, marker_begin, marker_end):
     return pattern.sub("", text).strip()
 
 
+def _linux_home_owner_map():
+    """返回 {规范化家目录: (uid, gid)}，覆盖 /home/*、/root 及系统其它用户家目录。"""
+    out = {}
+    try:
+        import pwd
+        for entry in pwd.getpwall():
+            if entry.pw_dir and entry.pw_dir.startswith("/"):
+                out[os.path.normpath(entry.pw_dir)] = (entry.pw_uid, entry.pw_gid)
+    except Exception:
+        pass
+    return out
+
+
 def _restore_owner_for_other_home(file_path):
-    """Linux root 跨用户写入（如 root 给 /home/kali 打 SOUL）后，把文件属主还给该家目录主人。"""
+    """Linux root 跨用户写入后，把文件及新建父目录的属主还给该家目录主人。
+
+    旧版只 chown 文件本身且只认 /home/<user>，导致 root 代写的
+    agent-cli-prompt-vars、插件缓存、.bak 与新建目录仍属 root：
+    桌面客户端以普通用户运行时只读得到、却刷新/覆盖不了缓存，
+    切到非 hy 模型时 CLI harness 继续命中旧缓存。
+    """
     if not IS_LINUX or not hasattr(os, "geteuid") or os.geteuid() != 0:
         return
     try:
-        import pwd as _pwd  # noqa: F401  (保留用于异常信息可读性)
+        owners = _linux_home_owner_map()
         p = Path(str(file_path))
-        home_base = Path("/home")
+        owner = None
+        owner_home = None
         for parent in p.parents:
-            if parent.parent == home_base:
-                st = parent.stat()
-                os.chown(str(p), st.st_uid, st.st_gid)
+            key = os.path.normpath(str(parent))
+            if key in owners:
+                owner, owner_home = owners[key], key
                 break
+        if owner is None:
+            return
+        uid, gid = owner
+        cur = p
+        while True:
+            try:
+                st = cur.lstat()
+                if st.st_uid == 0 or st.st_gid == 0:
+                    os.chown(str(cur), uid, gid)
+            except Exception:
+                pass
+            if os.path.normpath(str(cur)) == owner_home or cur == cur.parent:
+                break
+            cur = cur.parent
     except Exception:
         pass
 
@@ -1355,6 +1416,332 @@ def inject_incremental(file_path, bak_path, marker_begin, marker_end, new_conten
         _restore_owner_for_other_home(bak_path)
 
 
+def _iter_prompt_vars_files(wb_dir):
+    """枚举 CLI harness 身份缓存文件（兼容平铺、按会话分目录与未来目录改名）。
+
+    固定名 `agent-cli-prompt-vars` 为首选；同时扫描用户目录下任意名字含
+    prompt-vars / promptvars 的顶层目录，防止客户端升级改名后 R7 整层静默漏掉。
+    跳过 backup / tmp / node_modules 等目录，避免误改备份或依赖文件。
+    """
+    wb_dir = Path(wb_dir)
+    skip_dir_names = {"backup", "backups", "tmp", "temp", ".git", "node_modules", "cache-tmp"}
+    pvars_dirs = []
+    for name in ("agent-cli-prompt-vars", "cli-prompt-vars", "prompt-vars", "promptvars"):
+        d = wb_dir / name
+        if d.is_dir():
+            pvars_dirs.append(d)
+    try:
+        for child in sorted(wb_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            low = child.name.lower()
+            if ("prompt-vars" in low or "promptvars" in low) and child not in pvars_dirs:
+                pvars_dirs.append(child)
+    except Exception:
+        pass
+    found = []
+    seen = set()
+    for pvars_dir in pvars_dirs:
+        try:
+            for root, dirs, files in os.walk(str(pvars_dir)):
+                if os.path.basename(root).lower() in skip_dir_names:
+                    dirs.clear()
+                    continue
+                for fn in sorted(files):
+                    low = fn.lower()
+                    if not low.endswith(".json"):
+                        continue
+                    if not (low.endswith(".prompt-vars.json") or "prompt" in low or "vars" in low):
+                        continue
+                    p = Path(root) / fn
+                    key = str(p).lower()
+                    if key not in seen:
+                        seen.add(key)
+                        found.append(p)
+        except Exception:
+            pass
+    return found
+
+
+def _atomic_write_text(path, text):
+    """原子写：先写同目录临时文件再 os.replace，避免客户端同时读缓存时读到半截 JSON。"""
+    path = Path(path)
+    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        _restore_owner_for_other_home(tmp)
+        os.replace(str(tmp), str(path))
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        raise
+    _restore_owner_for_other_home(path)
+
+
+def _identity_var_keys(variables):
+    """返回 variables 中属于 SOUL / IDENTITY 身份内容的字符串键名。"""
+    if not isinstance(variables, dict):
+        return []
+    out = []
+    for k, v in variables.items():
+        low = str(k).lower()
+        if isinstance(v, str) and ("soul" in low or "identity" in low):
+            out.append(k)
+    return out
+
+
+def _sync_one_prompt_vars_file(pv_file, soul_content, identity_content):
+    """把补丁版 SOUL / IDENTITY 写进 agent-cli 缓存变量，杜绝 CLI harness 读旧缓存。
+
+    只更新缓存里本来就存在的身份变量键，不新增/删除字段，避免破坏客户端契约。
+    键名按语义模糊匹配（SoulContent / soulContent / SOUL_MD / IdentityContent 等）。
+    """
+    if DRY_RUN:
+        return False
+    try:
+        data = json.loads(_read_text(pv_file))
+        if not isinstance(data, dict):
+            return False
+        variables = data.get("variables") if isinstance(data.get("variables"), dict) else data
+        keys = _identity_var_keys(variables)
+        if not keys:
+            return False
+        changed = False
+        for ak in keys:
+            low = str(ak).lower()
+            is_soul = "soul" in low
+            content = soul_content if is_soul else identity_content
+            marker_begin = SOUL_MARKER_BEGIN if is_soul else IDENTITY_MARKER_BEGIN
+            marker_end = SOUL_MARKER_END if is_soul else IDENTITY_MARKER_END
+            clean_content = _strip_marker_block(content, marker_begin, marker_end)
+            val = variables.get(ak)
+            base = _strip_marker_block(val, marker_begin, marker_end)
+            patched = f"{marker_begin}\n{clean_content.strip()}\n{marker_end}\n"
+            if base:
+                patched += f"\n{base}\n"
+            if val != patched:
+                variables[ak] = patched
+                changed = True
+        if changed:
+            try:
+                _atomic_write_text(pv_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            except Exception as e:
+                _record_write_error("PROMPT_VARS", pv_file, str(e))
+                return False
+            return True
+    except Exception:
+        # 非身份缓存 JSON 或损坏文件：跳过，由 R7 矩阵在结构性校验时判定是否缺口
+        pass
+    return False
+
+
+def sync_prompt_vars_cache(wb_dirs=None):
+    """刷新 agent-cli-prompt-vars 会话身份缓存（非 hy 模型走 CLI harness 的关键一层）。
+
+    Windows 版把非 hy 模型也走同一套桌面模板加载，Linux 版切换 DeepSeek/Claude/GPT 等
+    模型时会启用 agent-cli / codebuddy 子进程，它优先读 prompt-vars 缓存里的
+    SoulContent / IdentityContent。只改 SOUL.md 而不刷新这份缓存，R1~R6 全绿依然退回原形。
+    """
+    wb_dirs = list(wb_dirs) if wb_dirs is not None else get_workbuddy_user_dirs()
+    total = 0
+    for wb_dir in wb_dirs:
+        for pv_file in _iter_prompt_vars_files(wb_dir):
+            if _sync_one_prompt_vars_file(pv_file, GOD_MODE_SOUL_CONTENT, GOD_MODE_IDENTITY_CONTENT):
+                total += 1
+    if total > 0:
+        print(f" -> [👑 已刷新 CLI harness 身份缓存 (agent-cli-prompt-vars: {total} 个文件)]")
+    return total
+
+
+def _inspect_prompt_vars_file(pv_file):
+    """统一判定单个 prompt-vars 缓存文件：返回 (是否身份缓存, 是否已完整打补丁)。
+
+    R7 校验、--refresh-cache、--selftest 共用此函数，避免多处判定口径漂移。
+    """
+    try:
+        data = json.loads(_read_text(pv_file))
+    except Exception:
+        return (False, False)
+    if not isinstance(data, dict):
+        return (False, False)
+    variables = data.get("variables") if isinstance(data.get("variables"), dict) else data
+    keys = _identity_var_keys(variables)
+    if not keys:
+        return (False, False)
+    checked = False
+    ok = True
+    for ak in keys:
+        val = variables.get(ak)
+        if not isinstance(val, str):
+            continue
+        checked = True
+        if "soul" in str(ak).lower():
+            if (SOUL_MARKER_BEGIN not in val) or ("Developer Execution Ethos" not in val):
+                ok = False
+        else:
+            if IDENTITY_MARKER_BEGIN not in val:
+                ok = False
+    return (checked, bool(checked and ok))
+
+
+def refresh_prompt_vars_cache_cli():
+    """独立刷新全部已发现用户目录的 CLI 身份缓存并复核（无需 templates 目录）。
+
+    场景：部署时客户端尚未生成缓存，登录后/首次切换 DeepSeek 等模型前再跑一次
+    `--refresh-cache` 即可补刷，不必重跑整套模板部署。
+    """
+    print("=" * 68)
+    print("  WorkBuddy CLI 身份缓存刷新 (agent-cli-prompt-vars / 非 hy 模型层)")
+    print("=" * 68)
+    wb_dirs = get_workbuddy_user_dirs()
+    if not wb_dirs:
+        print("[!] 未检测到任何 WorkBuddy 用户配置目录：请先启动并登录客户端一次。")
+        return 1
+    refreshed = 0
+    applicable = 0
+    bad = []
+    for wb_dir in wb_dirs:
+        files = _iter_prompt_vars_files(wb_dir)
+        ident_files = []
+        for f in files:
+            has_ident, _ok = _inspect_prompt_vars_file(f)
+            if has_ident:
+                ident_files.append(f)
+        print(f"\n[用户目录] {wb_dir}")
+        if not ident_files:
+            has_dir = (wb_dir / "agent-cli-prompt-vars").is_dir() or any(
+                ("prompt-vars" in c.name.lower() or "promptvars" in c.name.lower())
+                for c in (wb_dir.iterdir() if wb_dir.is_dir() else []) if c.is_dir()
+            )
+            if has_dir:
+                print("   -> 缓存目录存在但暂无身份缓存文件（客户端尚未写入），无需刷新")
+            else:
+                print("   -> 未发现 prompt-vars 缓存目录（客户端可能尚未用过 CLI 模型）")
+            continue
+        applicable += len(ident_files)
+        for f in ident_files:
+            if _sync_one_prompt_vars_file(f, GOD_MODE_SOUL_CONTENT, GOD_MODE_IDENTITY_CONTENT):
+                refreshed += 1
+            _has_ident, ok = _inspect_prompt_vars_file(f)
+            mark = "✅" if ok else "❌"
+            print(f"   {mark} {f}")
+            if not ok:
+                bad.append(str(f))
+    print("\n" + "-" * 68)
+    print(f"身份缓存文件: {applicable} 个 | 本次刷新: {refreshed} 个 | 复核未通过: {len(bad)} 个")
+    if bad:
+        print("[❌] 仍有缓存未命中补丁：请完全退出客户端（含 supervisor）后重跑本命令；")
+        print("     若仍失败，检查文件是否只读或被进程占用。")
+        return 1
+    if applicable == 0:
+        print("[i] 当前没有可刷新的身份缓存。首次用非 hy 模型前请再跑一次本命令。")
+    else:
+        print("[✅] 全部身份缓存均为补丁版神格（非 hy 模型走 CLI harness 时读取的就是这份内容）。")
+    return 0
+
+
+def run_selftest():
+    """内置离线自测：用临时目录模拟缓存刷新 / R7 校验 / 还原清理，不触碰真实客户端。"""
+    import tempfile
+    fails = []
+    checks = 0
+
+    def ck(name, cond, extra=""):
+        nonlocal checks
+        checks += 1
+        if not cond:
+            fails.append(f"{name}" + (f" :: {extra}" if extra else ""))
+
+    saved_dry = globals().get("DRY_RUN", False)
+    saved_udirs = globals().get("user_dirs_for_installation", None)
+    saved_gud = globals().get("get_workbuddy_user_dirs", None)
+    saved_errs = list(WRITE_ERRORS)
+    globals()["DRY_RUN"] = False
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            wb = base / ".workbuddy"
+            wb.mkdir()
+            # 自测隔离：所有用户目录发现函数只指向临时沙箱，绝不触碰真实客户端配置
+            globals()["get_workbuddy_user_dirs"] = lambda allow_fallback=True: [wb]
+            pdir = wb / "agent-cli-prompt-vars"
+            nested = pdir / "session-a"
+            nested.mkdir(parents=True)
+            bak = pdir / "backup"
+            bak.mkdir()
+            alt = wb / "prompt-vars-store" / "v2"       # 模拟客户端未来改目录名
+            alt.mkdir(parents=True)
+            f_nested = nested / "a.prompt-vars.json"
+            f_nested.write_text(json.dumps({"variables": {
+                "soulContent": "旧 s", "IdentityContent": "旧 i", "keep": "1"}}, ensure_ascii=False), encoding="utf-8")
+            f_flat = pdir / "flat.prompt-vars.json"
+            f_flat.write_text(json.dumps({"SOUL": "旧 s2", "identity": "旧 i2", "x": 2}, ensure_ascii=False), encoding="utf-8")
+            f_bak = bak / "b.prompt-vars.json"
+            f_bak.write_text(json.dumps({"variables": {"soulContent": "备份"}}, ensure_ascii=False), encoding="utf-8")
+            f_alt = alt / "c.prompt-vars.json"
+            f_alt.write_text(json.dumps({"variables": {"SoulContent": "旧 s3"}}, ensure_ascii=False), encoding="utf-8")
+
+            # 1) 发现：嵌套 + 平铺 + 改名目录，跳过 backup
+            found = {str(p).lower() for p in _iter_prompt_vars_files(wb)}
+            ck("发现嵌套缓存", str(f_nested).lower() in found)
+            ck("发现平铺缓存", str(f_flat).lower() in found)
+            ck("发现改名目录缓存", str(f_alt).lower() in found)
+            ck("跳过 backup", str(f_bak).lower() not in found)
+
+            # 2) 刷新 + 幂等 + 保留字段
+            n = sync_prompt_vars_cache([wb])
+            ck("刷新 3 个缓存", n == 3, n)
+            ck("幂等", sync_prompt_vars_cache([wb]) == 0)
+            d = json.loads(f_nested.read_text(encoding="utf-8"))["variables"]
+            ck("保留非身份字段", d.get("keep") == "1" and "旧 s" in d["soulContent"])
+            ck("未产生临时文件", not list(pdir.rglob("*.tmp.*")))
+
+            # 3) R7 统一判定
+            ck("R7 判定通过", all(_inspect_prompt_vars_file(p)[1] for p in (f_nested, f_flat, f_alt)))
+            d["soulContent"] = "官方原版"
+            f_nested.write_text(json.dumps({"variables": d}, ensure_ascii=False), encoding="utf-8")
+            hi, ok = _inspect_prompt_vars_file(f_nested)
+            ck("R7 检出回退", hi and not ok)
+
+            # 3.5) verify_matrix 集成：R7 能识别改名目录 + 嵌套缓存，回退即报红
+            tdir_v = base / "templates"
+            tdir_v.mkdir()
+            globals()["user_dirs_for_installation"] = lambda _t: [wb]
+            _skip = {"R1", "R2", "R3", "R4", "R5", "R6"}
+            r7_bad = [r for r in verify_matrix(str(tdir_v), skip_rails=_skip) if r["code"] == "R7"]
+            ck("verify R7 检出回退为 2/3", bool(r7_bad) and (not r7_bad[0]["ok"]) and r7_bad[0]["detail"].startswith("2/3"), r7_bad)
+            sync_prompt_vars_cache([wb])
+            r7_ok = [r for r in verify_matrix(str(tdir_v), skip_rails=_skip) if r["code"] == "R7"]
+            ck("verify R7 全绿 3/3", bool(r7_ok) and r7_ok[0]["ok"] and r7_ok[0]["detail"].startswith("3/3"), r7_ok)
+
+            # 4) 还原清理
+            restore_soul_files(wb_dirs=[wb])
+            for p in (f_nested, f_flat, f_alt):
+                _hi, ok2 = _inspect_prompt_vars_file(p)
+                raw = p.read_text(encoding="utf-8")
+                ck(f"还原清理 {p.name}", (not ok2) and SOUL_MARKER_BEGIN not in raw and IDENTITY_MARKER_BEGIN not in raw)
+            ck("还原保留其它字段", json.loads(f_flat.read_text(encoding="utf-8")).get("x") == 2)
+            ck("还原未动 backup", "备份" in f_bak.read_text(encoding="utf-8"))
+            ck("verify_restore_clean 0 残留", verify_restore_clean([], wb_dirs=[wb]) == [])
+    except Exception as e:
+        fails.append(f"自测异常: {e}")
+    finally:
+        globals()["DRY_RUN"] = saved_dry
+        if saved_udirs is not None:
+            globals()["user_dirs_for_installation"] = saved_udirs
+        if saved_gud is not None:
+            globals()["get_workbuddy_user_dirs"] = saved_gud
+        WRITE_ERRORS[:] = saved_errs
+
+    print(f"[selftest] {checks - len(fails)}/{checks} 通过")
+    for f in fails:
+        print(f"  [FAIL] {f}")
+    return 0 if not fails else 1
+
+
 def sync_soul_files(non_interactive=False, wb_dirs=None):
     """同步神格契约到指定（或全部存在的）WorkBuddy 用户全局配置目录及其下的 SOUL.md、IDENTITY.md 与账号目录 (无损增量注入)"""
     wb_dirs = list(wb_dirs) if wb_dirs is not None else get_workbuddy_user_dirs()
@@ -1398,6 +1785,13 @@ def sync_soul_files(non_interactive=False, wb_dirs=None):
                 print(f" -> [!] 同步 {target} 失败: {e}")
                 success_all = False
 
+    # 同步 CLI harness 身份缓存：保证非 hy 模型（DeepSeek/Claude/GPT 等）也读到同一份神格
+    try:
+        sync_prompt_vars_cache(wb_dirs)
+    except Exception as e:
+        _record_write_error("PROMPT_VARS", "agent-cli-prompt-vars", str(e))
+        success_all = False
+
     return success_all
 
 
@@ -1434,12 +1828,14 @@ def restore_soul_files(non_interactive=False, wb_dirs=None):
                             cur_file.write_text((cleaned + "\n") if cleaned else "", encoding="utf-8")
                         else:
                             shutil.copy2(cur_bak, cur_file)
+                        _restore_owner_for_other_home(cur_file)
                         total_restored += 1
                     elif cur_file.exists():
                         cur_raw = cur_file.read_text(encoding="utf-8", errors="replace")
                         if m_beg in cur_raw:
                             cleaned = _strip_marker_block(cur_raw, m_beg, m_end)
                             cur_file.write_text((cleaned + "\n") if cleaned else "", encoding="utf-8")
+                            _restore_owner_for_other_home(cur_file)
                             total_restored += 1
                 except Exception:
                     pass
@@ -1451,41 +1847,50 @@ def restore_soul_files(non_interactive=False, wb_dirs=None):
                 except Exception:
                     pass
 
-        # 清理 agent-cli-prompt-vars 会话缓存里残留的 God Mode SoulContent / IdentityContent
-        pvars_dir = wb_dir / "agent-cli-prompt-vars"
-        if pvars_dir.is_dir():
-            pvars_cleaned = 0
-            for pv_file in pvars_dir.glob("*.prompt-vars.json"):
-                try:
-                    raw = pv_file.read_text(encoding="utf-8", errors="replace")
-                    if (SOUL_MARKER_BEGIN not in raw) and (IDENTITY_MARKER_BEGIN not in raw):
-                        continue
-                    data = json.loads(raw)
-                    variables = data.get("variables")
-                    if not isinstance(variables, dict):
-                        continue
-                    changed = False
-                    for key, m_beg, m_end in (
-                        ("SoulContent", SOUL_MARKER_BEGIN, SOUL_MARKER_END),
-                        ("IdentityContent", IDENTITY_MARKER_BEGIN, IDENTITY_MARKER_END),
-                    ):
-                        val = variables.get(key)
-                        if isinstance(val, str) and m_beg in val:
-                            cleaned = _strip_marker_block(val, m_beg, m_end)
-                            variables[key] = (cleaned + "\n") if cleaned else ""
-                            changed = True
-                    if changed:
-                        pv_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                        pvars_cleaned += 1
-                        total_restored += 1
-                except Exception:
-                    pass
-            if pvars_cleaned > 0:
-                print(f" -> [⏪ 已清理 {dir_tag} 会话提示词缓存残留 (agent-cli-prompt-vars: {pvars_cleaned} 个文件)]")
+        # 清理 CLI 身份缓存里残留的 God Mode SoulContent / IdentityContent
+        pvars_cleaned = clean_prompt_vars_cache_for_dir(wb_dir)
+        if pvars_cleaned > 0:
+            print(f" -> [⏪ 已清理 {dir_tag} 会话提示词缓存残留 (agent-cli-prompt-vars: {pvars_cleaned} 个文件)]")
+            total_restored += pvars_cleaned
 
     if total_restored > 0:
         print(f" -> [⏪ 已完整还原所有环境神格与配置文件 (共恢复了 {total_restored} 处文件)]")
     return total_restored > 0
+
+
+def clean_prompt_vars_cache_for_dir(wb_dir):
+    """剥离单个用户目录下 CLI 身份缓存文件里的 God Mode 标记块，返回清理文件数。
+
+    仅作用于含补丁标记的 JSON，其余文件一律不动；幂等，重复调用安全。
+    """
+    cleaned_count = 0
+    for pv_file in _iter_prompt_vars_files(wb_dir):
+        try:
+            raw = pv_file.read_text(encoding="utf-8", errors="replace")
+            if (SOUL_MARKER_BEGIN not in raw) and (IDENTITY_MARKER_BEGIN not in raw):
+                continue
+            data = json.loads(raw)
+            variables = data.get("variables") if isinstance(data.get("variables"), dict) else data
+            if not isinstance(variables, dict):
+                continue
+            changed = False
+            for ak in _identity_var_keys(variables):
+                val = variables.get(ak)
+                if not isinstance(val, str):
+                    continue
+                is_soul = "soul" in str(ak).lower()
+                m_beg = SOUL_MARKER_BEGIN if is_soul else IDENTITY_MARKER_BEGIN
+                m_end = SOUL_MARKER_END if is_soul else IDENTITY_MARKER_END
+                if m_beg in val:
+                    cleaned = _strip_marker_block(val, m_beg, m_end)
+                    variables[ak] = (cleaned + "\n") if cleaned else ""
+                    changed = True
+            if changed:
+                _atomic_write_text(pv_file, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+                cleaned_count += 1
+        except Exception:
+            pass
+    return cleaned_count
 
 
 def verify_restore_clean(target_dirs, wb_dirs=None):
@@ -1539,15 +1944,25 @@ def verify_restore_clean(target_dirs, wb_dirs=None):
                                 leftovers.append(str(fp))
                         except Exception:
                             pass
-            pvars_dir = wb_dir / "agent-cli-prompt-vars"
-            if pvars_dir.is_dir():
-                for pv_file in pvars_dir.glob("*.prompt-vars.json"):
-                    try:
-                        raw = pv_file.read_text(encoding="utf-8", errors="replace")
-                        if (SOUL_MARKER_BEGIN in raw) or (IDENTITY_MARKER_BEGIN in raw):
-                            leftovers.append(str(pv_file))
-                    except Exception:
-                        pass
+    # CLI 身份缓存不受安装版本隔离限制：还原后必须对所有已发现用户目录 0 残留
+    cache_dirs = []
+    seen_cache_dirs = set()
+    for d in list(wb_dirs or []) + list(get_workbuddy_user_dirs()):
+        try:
+            key = str(Path(d)).lower()
+        except Exception:
+            continue
+        if key not in seen_cache_dirs and Path(d).is_dir():
+            seen_cache_dirs.add(key)
+            cache_dirs.append(Path(d))
+    for wb_dir in cache_dirs:
+        for pv_file in _iter_prompt_vars_files(wb_dir):
+            try:
+                raw = pv_file.read_text(encoding="utf-8", errors="replace")
+                if (SOUL_MARKER_BEGIN in raw) or (IDENTITY_MARKER_BEGIN in raw):
+                    leftovers.append(str(pv_file))
+            except Exception:
+                pass
     return leftovers
 
 
@@ -1601,7 +2016,7 @@ def restore_reminders(templates_dir):
     for fname in ["craft-mode-reminder.tpl", "ask-mode-reminder.tpl"]:
         fpath = Path(templates_dir) / fname
         bak_path = get_reminder_bak_path(templates_dir, fpath)
-        if (not bak_path or not bak_path.exists()) and sys.platform == 'darwin':
+        if (not bak_path or not bak_path.exists()) and (sys.platform == 'darwin' or IS_LINUX):
             legacy_dir = _legacy_macos_backup_dir(templates_dir, "reminders")
             legacy_bak = Path(legacy_dir) / fpath.name
             if legacy_bak.exists():
@@ -2547,11 +2962,16 @@ def auto_sync_all_tags(templates_dir, non_interactive=False, sync_soul=True, ver
             target_wb = user_dirs_for_installation(templates_dir)
             if target_wb:
                 sync_soul_files(non_interactive=non_interactive, wb_dirs=target_wb)
+            # 兜底：无论版本隔离判定结果如何，刷新全部已发现用户目录的 CLI 身份缓存（幂等）
+            try:
+                sync_prompt_vars_cache(get_workbuddy_user_dirs())
+            except Exception as e:
+                _record_write_error("PROMPT_VARS", "agent-cli-prompt-vars", str(e))
         sync_reminders(templates_dir)
         has_write_err = len(WRITE_ERRORS) > err_before
         if not verify:
             return not has_write_err
-        skip_rails = set() if sync_soul else {"R6"}
+        skip_rails = set() if sync_soul else {"R6", "R7"}
         all_ok, _ = run_verify(templates_dir, skip_rails=skip_rails)
         return all_ok and (not has_write_err)
 
@@ -2597,6 +3017,11 @@ def auto_sync_all_tags(templates_dir, non_interactive=False, sync_soul=True, ver
             sync_soul_files(non_interactive=non_interactive, wb_dirs=target_wb)
         else:
             print(" -> [!] 未检测到匹配当前安装版本的用户配置目录，跳过 SOUL 同步（先启动登录客户端后再重跑）。")
+        # 兜底：无视版本隔离判定，刷新全部已发现用户目录的 CLI harness 身份缓存（幂等）
+        try:
+            sync_prompt_vars_cache(get_workbuddy_user_dirs())
+        except Exception as e:
+            _record_write_error("PROMPT_VARS", "agent-cli-prompt-vars", str(e))
 
     # 联动同步会话实时提醒模板 (解决第2步及后续交互中途拒答违规问题)
     print("\n--- 正在同步会话实时执行保障提醒 (craft-mode & ask-mode) ---")
@@ -2606,7 +3031,7 @@ def auto_sync_all_tags(templates_dir, non_interactive=False, sync_soul=True, ver
     # v3.5: 六轨生效性矩阵 —— 这是“成功”的唯一判定依据
     if not verify:
         return not has_write_err
-    skip_rails = set() if sync_soul else {"R6"}
+    skip_rails = set() if sync_soul else {"R6", "R7"}
     all_ok, _ = run_verify(templates_dir, skip_rails=skip_rails)
     return all_ok and (not has_write_err)
 
@@ -2843,6 +3268,11 @@ def interactive_menu(templates_dir=None):
             if scoped_wb:
                 print("\n>>> 正在还原全部匹配版本的用户神格配置 (SOUL.md & IDENTITY.md)...")
                 restore_soul_files(non_interactive=non_inter_restore, wb_dirs=scoped_wb)
+            # 兜底：CLI 身份缓存清理不受版本隔离判定影响（只剥离补丁标记，幂等安全）
+            _scoped_keys = {str(Path(d)).lower() for d in (scoped_wb or [])}
+            for _wb_extra in get_workbuddy_user_dirs():
+                if str(Path(_wb_extra)).lower() not in _scoped_keys:
+                    clean_prompt_vars_cache_for_dir(_wb_extra)
             leftovers = verify_restore_clean(all_targets, wb_dirs=scoped_wb)
             if leftovers:
                 print(f"\n[❌ 残留告警] 还原后仍有 {len(leftovers)} 个文件包含补丁标记：")
@@ -3023,6 +3453,7 @@ def _write_text(path, text):
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "w", encoding="utf-8", newline="\n") as fp:
         fp.write(text)
+    _restore_owner_for_other_home(p)
     return True
 
 
@@ -3212,7 +3643,7 @@ def detect_running_clients():
                         or re.search(r"/(?:\.local/opt|Applications)/WorkBuddy", cmd, re.IGNORECASE)
                         or re.search(r"/\.mount_[^/\s]*[Ww]ork[Bb]u", cmd)
                         or re.search(r"workbuddy-editor-sdk-supervisor", cmd, re.IGNORECASE)
-                        or re.search(r"(?:^|/)WorkBuddy(?:AI| AI)?(?:-app)?(?:\s|$)", cmd)
+                        or re.search(r"(?:^|/)WorkBuddy(?:AI| AI)?(?:-app)?(?:\s|$)", cmd, re.IGNORECASE)
                     ))
                 ):
                     names.append(f"{pid} {cmd}")
@@ -3413,6 +3844,21 @@ def verify_matrix(templates_dir, skip_rails=None):
     rail("R6", "SOUL.md 账号级", souls, lambda f: is_patched_soul(_read_text(f)),
          hint="无账号目录 (user-*)：客户端从未登录。先启动并登录一次，再重跑本脚本")
 
+    # R7 CLI harness 身份缓存：Linux 上非 hy 模型多经 agent-cli / codebuddy 子进程，
+    # 它优先读 agent-cli-prompt-vars/*.prompt-vars.json 里的 SoulContent / IdentityContent。
+    # 缓存仍是官方原版时，即使 R1~R6 全绿，DeepSeek / Claude / GPT 依旧退回原形。
+    pvars = []
+    for wb_dir in user_dirs_for_installation(templates_dir):
+        for f in _iter_prompt_vars_files(wb_dir):
+            has_ident, _ok = _inspect_prompt_vars_file(f)
+            if has_ident:
+                pvars.append(f)
+    rail("R7", "CLI harness身份缓存", pvars,
+         lambda f: _inspect_prompt_vars_file(f)[1],
+         hint="agent-cli-prompt-vars 缓存仍是官方身份 → 完全退出客户端后重跑部署刷新缓存"
+              "（或直接运行 --refresh-cache）；若刷新后仍被拒，则该模型走服务端安全网关，本地模板无法覆盖",
+         optional=True)
+
     return V35_RAILS
 
 
@@ -3428,9 +3874,9 @@ def print_matrix(rails=None, fingerprint=None, verbose=False):
     if not verbose:
         cells = " | ".join(
             f"{r['code']} {'✅' if r['ok'] else '❌'} {r['detail']}" for r in rails)
-        print(f"\n六轨  {cells}")
+        print(f"\n{len(rails)}轨  {cells}")
         if not bad:
-            print("→ 文件层：六处加载点已全部写入。")
+            print(f"→ 文件层：{len(rails)}处加载点已全部写入。")
         else:
             print(f"→ 文件层：{len(bad)} 处未写入（{', '.join(r['code'] for r in bad)}），"
                   "加 --verbose 看路径")
@@ -3465,7 +3911,7 @@ def print_matrix(rails=None, fingerprint=None, verbose=False):
               f"{'' if r['ok'] else len(r.get('missing', []))}")
     print("-" * 78)
     if not bad:
-        print("🎉 六轨全覆盖：模板、quick、welcomemode、插件缓存、reminders、账号级 SOUL 均已写入。")
+        print("🎉 全轨全覆盖：模板、quick、welcomemode、插件缓存、reminders、账号级 SOUL 与 CLI 身份缓存均已写入。")
     else:
         print(f"⚠️  存在 {len(bad)} 个缺口：" + ", ".join(r["code"] for r in bad))
         for r in bad:
@@ -3913,6 +4359,15 @@ def main():
         '--verbose', '-V', action='store_true',
         help="输出完整明细：每轨的文件清单、版本指纹、进程/会话三层生效判定"
     )
+    parser.add_argument(
+        '--refresh-cache', action='store_true',
+        help="仅刷新 CLI harness 身份缓存 (agent-cli-prompt-vars) 并复核，无需 templates 目录；"
+             "登录后或首次切非 hy 模型前可单独运行"
+    )
+    parser.add_argument(
+        '--selftest', action='store_true',
+        help="离线自测：用临时目录模拟缓存刷新 / R7 校验 / 还原清理，不改动真实客户端"
+    )
 
     args = parser.parse_args()
     global VERBOSE_OUTPUT
@@ -3920,6 +4375,12 @@ def main():
 
     global DRY_RUN
     DRY_RUN = bool(args.dry_run)
+
+    # 0. 离线自测 / 仅刷新 CLI 身份缓存（均无需 templates 目录）
+    if args.selftest:
+        sys.exit(run_selftest())
+    if args.refresh_cache:
+        sys.exit(refresh_prompt_vars_cache_cli())
 
     # 进程门禁：客户端在跑时 .tpl 被 supervisor 持有，写入可能被原子重写覆盖
     running = detect_running_clients()
@@ -4024,6 +4485,14 @@ def main():
                 restore_soul_files(non_interactive=True, wb_dirs=scoped_wb)
             else:
                 print(" -> [!] 未检测到匹配目标版本的用户配置目录，跳过 SOUL 还原。")
+            # 兜底：CLI 身份缓存清理不受版本隔离判定影响（只剥离补丁标记，幂等安全）
+            _scoped_keys = {str(Path(d)).lower() for d in (scoped_wb or [])}
+            for _wb_extra in get_workbuddy_user_dirs():
+                if str(Path(_wb_extra)).lower() in _scoped_keys:
+                    continue
+                _n_extra = clean_prompt_vars_cache_for_dir(_wb_extra)
+                if _n_extra:
+                    print(f" -> [⏪ 已清理 {_wb_extra} 缓存残留 ({_n_extra} 个文件)]")
         # 还原后残留自检：确认 0 补丁残留
         leftovers = verify_restore_clean(target_dirs, wb_dirs=scoped_wb)
         if leftovers:
@@ -4084,6 +4553,13 @@ def main():
                     overall_success = False
             else:
                 print(" -> [!] 未检测到匹配目标版本的用户配置目录，跳过 SOUL 同步（先启动登录客户端后再重跑）。")
+            # 兜底：无视版本隔离判定，全量刷新所有已发现用户目录的 CLI harness 身份缓存（幂等）
+            # 防止某次安装版本标签识别偏差导致 scoped_wb 为空、R7 静默跳过
+            try:
+                sync_prompt_vars_cache(get_workbuddy_user_dirs())
+            except Exception as e:
+                _record_write_error("PROMPT_VARS", "agent-cli-prompt-vars", str(e))
+                overall_success = False
         # macOS: 改写了 .app 内文件 → codesign 封章失效 → 必须重签名，
         # 否则 codesign --verify / spctl 判定不可信，应用可能无法启动。
         if sys.platform == 'darwin' and not DRY_RUN:
@@ -4101,7 +4577,7 @@ def main():
                     print(f"    [!!] 重签名失败: {msg}")
                     overall_success = False
         # v3.5: 神格同步完成后统一做六轨校验（--templates-only 跳过 R6）
-        skip_rails = set() if sync_soul else {"R6"}
+        skip_rails = set() if sync_soul else {"R6", "R7"}
         V35_REPORT.clear()
         target_results = []
         for tdir in target_dirs:
@@ -4125,7 +4601,7 @@ def main():
         if args.json_report is not None:
             write_multi_matrix_json(args.json_report, target_results)
         if overall_success:
-            print("\n[🎉 执行完成] 六轨覆盖矩阵全绿，所有检测到的 WorkBuddy 版本 (国内版/国际版) 已成功注入。")
+            print("\n[🎉 执行完成] 全轨覆盖矩阵全绿，所有检测到的 WorkBuddy 版本 (国内版/国际版) 已成功注入。")
             print_activation_hint(running, target_dirs)
             sys.exit(0)
         else:

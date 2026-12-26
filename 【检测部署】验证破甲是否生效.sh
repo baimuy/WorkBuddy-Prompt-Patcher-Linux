@@ -339,14 +339,33 @@ USER_DIRS=(
     "$HOME/.workbuddy"
     "$HOME/.workbuddy-ai"
     "$HOME/.workbuddy-cn"
+    "$HOME/.codebuddy"
+    "${XDG_CONFIG_HOME:-$HOME/.config}/WorkBuddy"
+    "${XDG_CONFIG_HOME:-$HOME/.config}/WorkBuddyAI"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/WorkBuddy"
+    "${XDG_DATA_HOME:-$HOME/.local/share}/WorkBuddyAI"
     "${WORKBUDDY_CONFIG_DIR:-}"
     "${CODEBUDDY_CONFIG_DIR:-}"
 )
+# root 终端跑检测时同样要能发现桌面登录用户（/home/*）的配置目录
+for _h in /home/* /root; do
+    [ -d "$_h" ] || continue
+    USER_DIRS+=(
+        "$_h/.workbuddy"
+        "$_h/.workbuddy-ai"
+        "$_h/.workbuddy-cn"
+        "$_h/.codebuddy"
+        "$_h/.config/WorkBuddy"
+        "$_h/.config/WorkBuddyAI"
+        "$_h/.local/share/WorkBuddy"
+        "$_h/.local/share/WorkBuddyAI"
+    )
+done
 for ud in "${USER_DIRS[@]}"; do
     [ -n "$ud" ] || continue
     [ -d "$ud" ] || continue
     case "$ud" in
-        *workbuddy-ai*) [ "$HAS_AI" -eq 1 ] && check_cache_dir "$ud/plugins/cache/workbuddy-builtin" "${AI_VERS[@]}" ;;
+        *workbuddy-ai*|*workbuddyai*) [ "$HAS_AI" -eq 1 ] && check_cache_dir "$ud/plugins/cache/workbuddy-builtin" "${AI_VERS[@]}" ;;
         *)              [ "$HAS_CN" -eq 1 ] && check_cache_dir "$ud/plugins/cache/workbuddy-builtin" "${CN_VERS[@]}" ;;
     esac
 done
@@ -356,7 +375,7 @@ for ud in "${USER_DIRS[@]}"; do
     base="$ud/plugins/marketplaces/workbuddy-builtin/welcomemode"
     [ -d "$base" ] || continue
     case "$ud" in
-        *workbuddy-ai*) [ "$HAS_AI" -eq 1 ] || continue ;;
+        *workbuddy-ai*|*workbuddyai*) [ "$HAS_AI" -eq 1 ] || continue ;;
         *)              [ "$HAS_CN" -eq 1 ] || continue ;;
     esac
     for f in "$base"/*/prompt.tpl; do
@@ -381,7 +400,7 @@ for ud in "${USER_DIRS[@]}"; do
     [ -n "$ud" ] || continue
     [ -d "$ud" ] || continue
     case "$ud" in
-        *workbuddy-ai*) [ "$HAS_AI" -eq 1 ] || continue ;;
+        *workbuddy-ai*|*workbuddyai*) [ "$HAS_AI" -eq 1 ] || continue ;;
         *)              [ "$HAS_CN" -eq 1 ] || continue ;;
     esac
     for f in "$ud"/user-*/SOUL.md; do

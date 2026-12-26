@@ -5,8 +5,10 @@
 #    ./kali_run.sh enable   [参数...]   一键部署（等同 ./【一键开启】上帝模式.sh）
 #    ./kali_run.sh restore  [参数...]   一键还原（等同 ./【一键恢复】官方原版.sh）
 #    ./kali_run.sh verify               六轨校验 + 进程/会话层（等同 ./【实时检测】...）
+#    ./kali_run.sh refresh              仅刷新 CLI 身份缓存并复核（登录后/切模型前随时可跑）
 #    ./kali_run.sh detect               纯 bash 六轨检测，不需要 Python
 #    ./kali_run.sh diagnose [参数...]   全量深度诊断，生成 workbuddy_diagnose_report.txt
+#    ./kali_run.sh selftest             离线自测（临时目录模拟缓存刷新/校验/还原，不动真实客户端）
 #    ./kali_run.sh menu                 交互式菜单（等同 ./一键修改提示词.sh 无参数）
 #
 #  说明:
@@ -22,7 +24,7 @@ unset _wb_self
 cd "$WB_SCRIPT_DIR" || exit 1
 
 usage() {
-    sed -n '2,16p' "$WB_SCRIPT_DIR/kali_run.sh"
+    sed -n '2,18p' "$WB_SCRIPT_DIR/kali_run.sh"
 }
 
 # 在脚本目录里按候选名找中文入口脚本（找不到返回非 0）
@@ -89,6 +91,15 @@ case "$ACTION" in
     diagnose)
         wb_require_python || exit 1
         exec "$PY_CMD" "$WB_SCRIPT_DIR/workbuddy_full_diagnose.py" "$@"
+        ;;
+    refresh|refresh-cache)
+        wb_require_python || exit 1
+        echo "[INFO] 仅刷新 CLI harness 身份缓存 (agent-cli-prompt-vars) 并复核..."
+        exec "$PY_CMD" "$WB_SCRIPT_DIR/batch_patch_prompts.py" --refresh-cache "$@"
+        ;;
+    selftest)
+        wb_require_python || exit 1
+        exec "$PY_CMD" "$WB_SCRIPT_DIR/batch_patch_prompts.py" --selftest "$@"
         ;;
     menu)
         wb_require_python || exit 1

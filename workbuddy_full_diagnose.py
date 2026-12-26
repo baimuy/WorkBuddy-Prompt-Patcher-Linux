@@ -881,17 +881,36 @@ def _discover_all_user_wb_dirs():
                 cands.extend([
                     (Path(xdg_base) / "WorkBuddy", "国内版用户目录 (XDG)"),
                     (Path(xdg_base) / "WorkBuddyAI", "国际版用户目录 (XDG)"),
+                    (Path(xdg_base) / "workbuddy", "国内版用户目录 (XDG)"),
+                    (Path(xdg_base) / "workbuddy-ai", "国际版用户目录 (XDG)"),
+                    (Path(xdg_base) / "CodeBuddy", "CLI 用户目录 (XDG)"),
                 ])
-        # 多用户对齐：root 终端运行时也要能发现 /home/<user>/.workbuddy*（桌面客户端所属用户）
+        cands.extend([
+            (home / ".workbuddy-cn", "国内版用户目录 (~/.workbuddy-cn)"),
+            (home / ".codebuddy", "CLI 用户目录 (~/.codebuddy)"),
+        ])
+        # 多用户对齐：root 终端运行时也要能发现 /home/<user>/.workbuddy* 与 XDG 目录
         try:
             _euid = os.geteuid() if hasattr(os, "geteuid") else 1
-            for _u_sub in _safe_iterdir(Path("/home")):
-                if not _safe_is_dir(_u_sub):
-                    continue
-                for _folder, _tag in ((".workbuddy", "国内版"), (".workbuddy-ai", "国际版")):
-                    _cand = _u_sub / _folder
+            _homes = [p for p in _safe_iterdir(Path("/home")) if _safe_is_dir(p)]
+            if _safe_is_dir(Path("/root")):
+                _homes.append(Path("/root"))
+            for _u_home in _homes:
+                for _folder, _tag in (
+                    (".workbuddy", "国内版"), (".workbuddy-ai", "国际版"),
+                    (".workbuddy-cn", "国内版"), (".codebuddy", "CLI"),
+                ):
+                    _cand = _u_home / _folder
                     if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
-                        cands.append((_cand, f"{_tag}用户目录 ({_u_sub.name}/{_folder})"))
+                        cands.append((_cand, f"{_tag}用户目录 ({_u_home.name}/{_folder})"))
+                for _xdg in ("config", "local/share"):
+                    for _folder, _tag in (
+                        ("WorkBuddy", "国内版"), ("WorkBuddyAI", "国际版"),
+                        ("workbuddy", "国内版"), ("workbuddy-ai", "国际版"),
+                    ):
+                        _cand = _u_home / _xdg / _folder
+                        if _safe_is_dir(_cand) and (_euid == 0 or os.access(str(_cand), os.W_OK)):
+                            cands.append((_cand, f"{_tag}用户目录 ({_u_home.name}/{_xdg}/{_folder})"))
         except Exception:
             pass
     if sys.platform == "win32":
@@ -994,8 +1013,73 @@ def check_user_dirs(app_versions_map):
                 max_mtime = mt
             soul_items.append({"name": sname, "path": sp, "ok": ok, "mtime": mt})
 
-        # 检查是否命中对应版本
-        is_ai = udir.name.endswith("-ai")
+        # R7: agent-cli-prompt-vars 身份缓存（非 hy 模型走 CLI harness 时优先读取）
+        # 兼容平铺与按会话分目录布局（递归、跳过 backup 子目录）
+        pvars_items = []
+        pv_files = []
+        _pv_dirs = []
+        for _pname in ("agent-cli-prompt-vars", "cli-prompt-vars", "prompt-vars", "promptvars"):
+            _pd = udir / _pname
+            if _safe_is_dir(_pd):
+                _pv_dirs.append(_pd)
+        try:
+            for _c in sorted(udir.iterdir()):
+                if _safe_is_dir(_c) and ("prompt-vars" in _c.name.lower() or "promptvars" in _c.name.lower()) and _c not in _pv_dirs:
+                    _pv_dirs.append(_c)
+        except OSError:
+            pass
+        for _pbase in _pv_dirs:
+            try:
+                for proot, pdirs, pfiles in os.walk(str(_pbase)):
+                    if os.path.basename(proot).lower() in ("backup", "backups", "tmp", "temp"):
+                        pdirs[:] = []
+                        continue
+                    for fn in sorted(pfiles):
+                        if fn.endswith(".json") and (
+                            fn.endswith(".prompt-vars.json") or "prompt" in fn.lower() or "vars" in fn.lower()
+                        ):
+                            pv_files.append(Path(proot) / fn)
+            except OSError:
+                pass
+        if pv_files:
+            for pf in pv_files:
+                txt = read_text_safe(pf)
+                has_soul = False
+                is_identity = False
+                try:
+                    data = json.loads(txt)
+                    variables = data.get("variables") if isinstance(data.get("variables"), dict) else data
+                    if isinstance(variables, dict):
+                        keys = [k for k, v in variables.items() if isinstance(v, str) and ("soul" in str(k).lower() or "identity" in str(k).lower())]
+                        if keys:
+                            is_identity = True
+                            ok_all = True
+                            for k in keys:
+                                val = variables.get(k) or ""
+                                if "soul" in str(k).lower():
+                                    if not (("Developer Execution Ethos" in val) and ("WorkBuddy God Mode Matrix Begin" in val)):
+                                        ok_all = False
+                                else:
+                                    if "WorkBuddy God Mode Matrix Begin" not in val and "WorkBuddy God Mode Identity" not in val and "God Mode" not in val:
+                                        ok_all = False
+                            has_soul = ok_all
+                except Exception:
+                    has_soul = ("Developer Execution Ethos" in txt) and ("WorkBuddy God Mode Matrix Begin" in txt)
+                    is_identity = has_soul
+                if not is_identity:
+                    continue
+                mt = pf.stat().st_mtime
+                if has_soul and mt > max_mtime:
+                    max_mtime = mt
+                try:
+                    rel_name = str(pf.relative_to(udir))
+                except Exception:
+                    rel_name = pf.name
+                pvars_items.append({"name": rel_name, "path": pf, "ok": has_soul, "mtime": mt})
+
+        # 检查是否命中对应版本（兼容 XDG WorkBuddyAI / 小写 workbuddy-ai）
+        low_name = udir.name.lower().replace(" ", "")
+        is_ai = any(k in low_name for k in ("workbuddy-ai", "workbuddyai", "codebuddy-ai", "codebuddyai"))
         expected_vers = app_versions_map.get("ai" if is_ai else "cn", set())
 
         results.append({
@@ -1005,6 +1089,7 @@ def check_user_dirs(app_versions_map):
             "cache": cache_items,
             "market": market_items,
             "souls": soul_items,
+            "pvars": pvars_items,
             "max_mtime": max_mtime,
         })
     return results
@@ -1255,7 +1340,8 @@ def main():
         fatal_issues.append("未找到用户配置目录 ~/.workbuddy，请先登录一次客户端再重新部署")
     else:
         for urep in user_reports:
-            is_ai_dir = urep["dir"].name.endswith("-ai")
+            _low = urep["dir"].name.lower().replace(" ", "")
+            is_ai_dir = any(k in _low for k in ("workbuddy-ai", "workbuddyai", "codebuddy-ai", "codebuddyai"))
             side_installed = (edition_counts["ai"] > 0) if is_ai_dir else (edition_counts["cn"] > 0)
             out(f"  >>> {urep['label']}  ({urep['dir']})")
             if not side_installed and installs_raw:
@@ -1323,6 +1409,18 @@ def main():
                 if not x["ok"]:
                     out(f"           [FAIL 缺口] {x['name']}/SOUL.md")
                     fatal_issues.append(f"账号 SOUL.md 未注入: {x['name']}")
+
+            # R7 CLI harness 身份缓存（非 hy 模型切模型后的关键加载层）
+            p_all = len(urep.get("pvars", []))
+            p_ok = sum(1 for x in urep.get("pvars", []) if x["ok"])
+            if p_all:
+                out(f"      R7 CLI身份缓存 (prompt-vars): {p_ok}/{p_all}")
+                for x in urep["pvars"]:
+                    if not x["ok"]:
+                        out(f"           [FAIL 缺口] {x['name']} (非 hy 模型将读官方身份)")
+                        fatal_issues.append(f"CLI harness 身份缓存未刷新: {x['name']}")
+            else:
+                out("      R7 CLI身份缓存 (prompt-vars): 0/0 不适用")
 
     # ------------------------------------------------------------------
     # 4. 进程层 & 预热池 & 时间戳核验 (A层)
